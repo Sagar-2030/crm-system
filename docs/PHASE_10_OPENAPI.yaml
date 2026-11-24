@@ -1,0 +1,48 @@
+openapi: 3.0.3
+info:
+  title: CRM Public API
+  version: 1.0.0
+  description: Read-only organization-scoped CRM API. Only implemented resources are listed.
+servers:
+  - url: https://{host}/api/v1
+    variables:
+      host:
+        default: crm.example.com
+security:
+  - ApiKey: []
+paths:
+  /contacts:
+    get:
+      summary: List contacts
+      parameters: [{$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/Limit'}]
+      responses: {'200': {description: Paginated contacts}, '401': {description: Missing or invalid key}, '403': {description: Scope denied}}
+  /leads:
+    get:
+      summary: List leads
+      parameters: [{$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/Limit'}]
+      responses: {'200': {description: Paginated leads}, '401': {description: Missing or invalid key}, '403': {description: Scope denied}}
+  /deals:
+    get:
+      summary: List deals
+      parameters: [{$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/Limit'}]
+      responses: {'200': {description: Paginated deals}, '401': {description: Missing or invalid key}, '403': {description: Scope denied}}
+  /tasks:
+    get:
+      summary: List tasks
+      parameters: [{$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/Limit'}]
+      responses: {'200': {description: Paginated tasks}, '401': {description: Missing or invalid key}, '403': {description: Scope denied}}
+components:
+  securitySchemes:
+    ApiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: CRM API key
+  parameters:
+    Page:
+      in: query
+      name: page
+      schema: {type: integer, minimum: 1, default: 1}
+    Limit:
+      in: query
+      name: limit
+      schema: {type: integer, minimum: 1, maximum: 100, default: 25}

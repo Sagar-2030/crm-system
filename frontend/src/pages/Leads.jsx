@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Download, Plus, Search, Upload } from 'lucide-react';
+import { Download, Plus, Search, Trash2, Upload } from 'lucide-react';
 import api, { errMsg, fmtDate, fmtMoney, STAGES, SOURCES } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
 import { Alert, Empty, Field, Modal, Pager, StageBadge } from '../components/ui.jsx';
+import { useToast } from '../ToastContext.jsx';
 
 const blank = { name: '', email: '', phone: '', organization: '', source: 'Website', notes: '', assignedTo: '', dealValue: 0, probability: 20, expectedCloseDate: '', priority: 'Medium' };
 const csvColumns = ['name', 'email', 'phone', 'organization', 'source', 'stage', 'notes', 'dealValue', 'probability', 'expectedCloseDate', 'priority'];
@@ -73,7 +74,8 @@ function csvCell(value) {
 }
 
 export default function Leads() {
-  const { isManager } = useAuth();
+  const { isManager, canWrite } = useAuth();
+  const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const fileInput = useRef(null);
   const [leads, setLeads] = useState([]);
@@ -88,6 +90,9 @@ export default function Leads() {
   const [transferError, setTransferError] = useState('');
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [selected, setSelected] = useState([]);
+  const [bulkStage, setBulkStage] = useState('');
+  const [duplicateWarning, setDuplicateWarning] = useState('');
 
   const load = useCallback(
     async (page = 1) => {
@@ -115,27 +120,53 @@ export default function Leads() {
   }, [isManager]);
 
   useEffect(() => {
-    if (searchParams.get('create') === '1') {
+    if (searchParams.get('create') === '1' && canWrite) {
       setShowForm(true);
       setSearchParams({}, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+    else if (searchParams.get('create') === '1') setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams, canWrite]);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const submit = async (e) => {
     e.preventDefault();
     setFormError('');
+    if (duplicateWarning && !window.confirm(`${duplicateWarning}\n\nCreate this lead anyway?`)) return;
     try {
       const body = { ...form };
       if (!body.assignedTo) delete body.assignedTo;
       await api.post('/leads', body);
+      toast('Lead created');
       setShowForm(false);
       setForm(blank);
       load(1);
     } catch (err) {
       setFormError(errMsg(err));
     }
+  };
+
+  const checkLeadDuplicate = async (value, key) => {
+    const normalized = String(value || '').trim().toLowerCase();
+    setDuplicateWarning('');
+    if (!normalized) return;
+    try {
+      const { data } = await api.get('/leads', { params: { q: normalized, page: 1, limit: 100 } });
+      const match = data.leads.find((lead) => String(lead[key] || '').trim().toLowerCase() === normalized);
+      if (match) setDuplicateWarning(`Possible duplicate: ${match.name} already has this ${key === 'email' ? 'email address' : 'phone number'}.`);
+    } catch { /* server validation remains authoritative */ }
+  };
+
+  const toggleSelected = (id) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  const applyBulkStage = async () => {
+    if (!bulkStage || !selected.length) return;
+    try { const { data } = await api.patch('/leads/bulk/stage', { ids: selected, stage: bulkStage }); toast(`Updated ${data.updated} lead${data.updated === 1 ? '' : 's'}`); setSelected([]); setBulkStage(''); await load(meta.page); }
+    catch (e) { setError(errMsg(e)); }
+  };
+  const bulkDelete = async () => {
+    if (!selected.length || !window.confirm(`Delete ${selected.length} selected leads and their tasks and activity? Linked contacts will be kept.`)) return;
+    try { const { data } = await api.post('/leads/bulk/delete', { ids: selected }); toast(`Deleted ${data.deleted} lead${data.deleted === 1 ? '' : 's'}`); setSelected([]); await load(meta.page); }
+    catch (e) { setError(errMsg(e)); }
   };
 
   const exportCsv = async () => {
@@ -211,15 +242,15 @@ export default function Leads() {
         <h2>Leads</h2>
         <div className="lead-actions">
           <input ref={fileInput} type="file" accept=".csv,text/csv" className="visually-hidden" onChange={importCsv} />
-          <button className="btn" type="button" onClick={() => fileInput.current?.click()} disabled={importing}>
+          {canWrite && <button className="btn" type="button" onClick={() => fileInput.current?.click()} disabled={importing}>
             <Upload size={15} /> {importing ? 'Importing...' : 'Import CSV'}
-          </button>
+          </button>}
           <button className="btn" type="button" onClick={exportCsv} disabled={exporting}>
             <Download size={15} /> {exporting ? 'Exporting...' : 'Export CSV'}
           </button>
-          <button className="btn primary" onClick={() => setShowForm(true)}>
+          {canWrite && <button className="btn primary" onClick={() => { setDuplicateWarning(''); setShowForm(true); }}>
             <Plus size={16} /> New lead
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -263,6 +294,7 @@ export default function Leads() {
         <select value={filters.sort} onChange={(e) => setFilters({ ...filters, sort: e.target.value })} aria-label="Sort leads"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="value">Highest value</option><option value="closeDate">Expected close date</option><option value="probability">Highest win chance</option></select>
       </div>
 
+      {canWrite && selected.length > 0 && <div className="bulk-action-bar"><strong>{selected.length} selected</strong><select aria-label="Set selected lead stage" value={bulkStage} onChange={(e) => setBulkStage(e.target.value)}><option value="">Change stage…</option>{STAGES.map((stage) => <option key={stage}>{stage}</option>)}</select><button className="btn" disabled={!bulkStage} onClick={applyBulkStage}>Apply stage</button>{isManager && <button className="btn danger" onClick={bulkDelete}><Trash2 size={15} /> Delete selected</button>}<button className="btn" onClick={() => setSelected([])}>Clear</button></div>}
       <Alert>{error}</Alert>
       <div className="card table-wrap">
         {leads.length === 0 ? (
@@ -271,6 +303,7 @@ export default function Leads() {
           <table>
             <thead>
               <tr>
+                {canWrite && <th><input aria-label="Select all leads on this page" type="checkbox" checked={leads.length > 0 && leads.every((lead) => selected.includes(lead._id))} onChange={(e) => setSelected(e.target.checked ? [...new Set([...selected, ...leads.map((lead) => lead._id)])] : selected.filter((id) => !leads.some((lead) => lead._id === id)))} /></th>}
                 <th>Name</th>
                 <th>Organization</th>
                 <th>Source</th>
@@ -281,12 +314,13 @@ export default function Leads() {
                 <th>Priority</th>
                 <th>Close date</th>
                 <th>Assigned to</th>
-                <th>Created</th>
+                <th>Updated</th>
               </tr>
             </thead>
             <tbody>
               {leads.map((l) => (
                 <tr key={l._id}>
+                  {canWrite && <td><input aria-label={`Select ${l.name}`} type="checkbox" checked={selected.includes(l._id)} onChange={() => toggleSelected(l._id)} /></td>}
                   <td>
                     <Link to={`/leads/${l._id}`}>{l.name}</Link>
                     <div className="muted small">{l.email}</div>
@@ -302,7 +336,7 @@ export default function Leads() {
                   <td><span className={`badge prio-${(l.priority || 'Medium').toLowerCase()}`}>{l.priority || 'Medium'}</span></td>
                   <td>{l.expectedCloseDate ? fmtDate(l.expectedCloseDate) : <span className="muted">Not set</span>}</td>
                   <td>{l.assignedTo ? l.assignedTo.name : <span className="muted">Unassigned</span>}</td>
-                  <td>{fmtDate(l.createdAt)}</td>
+                  <td>{fmtDate(l.updatedAt)}</td>
                 </tr>
               ))}
             </tbody>
@@ -311,10 +345,11 @@ export default function Leads() {
       </div>
       <Pager page={meta.page} pages={meta.pages} onChange={load} />
 
-      {showForm && (
+      {showForm && canWrite && (
         <Modal title="New lead" onClose={() => setShowForm(false)}>
           <form onSubmit={submit} className="form-grid">
             <Alert>{formError}</Alert>
+            <Alert kind="warning">{duplicateWarning}</Alert>
             <Field label="Name *">
               <input value={form.name} onChange={set('name')} required />
             </Field>
@@ -322,10 +357,10 @@ export default function Leads() {
               <input value={form.organization} onChange={set('organization')} />
             </Field>
             <Field label="Email">
-              <input type="email" value={form.email} onChange={set('email')} />
+              <input type="email" value={form.email} onChange={set('email')} onBlur={(e) => checkLeadDuplicate(e.target.value, 'email')} />
             </Field>
             <Field label="Phone">
-              <input value={form.phone} onChange={set('phone')} />
+              <input value={form.phone} onChange={set('phone')} onBlur={(e) => checkLeadDuplicate(e.target.value, 'phone')} />
             </Field>
             <Field label="Source">
               <select value={form.source} onChange={set('source')}>

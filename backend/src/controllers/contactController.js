@@ -1,10 +1,11 @@
 const Contact = require('../models/Contact');
 const Lead = require('../models/Lead');
 const ContactActivity = require('../models/ContactActivity');
+const { emitEvent } = require('../services/phase10');
 const Purchase = require('../models/Purchase');
 const { ApiError, asyncHandler } = require('../middleware/error');
 const { isManagerOrAbove } = require('../middleware/auth');
-const { escapeRegex, assertObjectId, isValidEmail, getAccessibleLead, getAssignableUser, paginate, pick } = require('../utils/helpers');
+const { escapeRegex, assertId, isValidEmail, getAccessibleLead, getAssignableUser, paginate, pick } = require('../utils/helpers');
 
 // Agents see contacts they created or contacts linked to leads assigned to them.
 const contactScope = async (user) => {
@@ -14,7 +15,7 @@ const contactScope = async (user) => {
 };
 
 const loadAccessibleContact = async (id, user) => {
-  assertObjectId(id, 'contact id');
+  assertId(id, 'contact id');
   const contact = await Contact.findById(id);
   if (!contact) throw new ApiError(404, 'Contact not found');
   if (!isManagerOrAbove(user)) {
@@ -49,7 +50,7 @@ exports.list = asyncHandler(async (req, res) => {
   }
   if (req.query.assignedTo && isManagerOrAbove(req.user)) {
     if (req.query.assignedTo === 'unassigned') filter.assignedTo = null;
-    else { assertObjectId(req.query.assignedTo, 'assignee id'); filter.assignedTo = req.query.assignedTo; }
+    else { assertId(req.query.assignedTo, 'assignee id'); filter.assignedTo = req.query.assignedTo; }
   }
   if (req.query.q) {
     const rx = new RegExp(escapeRegex(req.query.q), 'i');
@@ -59,7 +60,7 @@ exports.list = asyncHandler(async (req, res) => {
   const { page, limit, skip } = paginate(req.query);
   const sortMap = { newest: { createdAt: -1 }, oldest: { createdAt: 1 }, value: { lifetimeValue: -1 }, name: { name: 1 } };
   const [contacts, total] = await Promise.all([
-    Contact.find(filter).populate('lead', 'name stage').populate('assignedTo', 'name email').sort(sortMap[req.query.sort] || sortMap.newest).skip(skip).limit(limit),
+    Contact.find(filter).populate('lead', 'name stage source').populate('assignedTo', 'name email').sort(sortMap[req.query.sort] || sortMap.newest).skip(skip).limit(limit),
     Contact.countDocuments(filter),
   ]);
   res.json({ contacts, total, page, pages: Math.ceil(total / limit) });
@@ -75,6 +76,8 @@ exports.create = asyncHandler(async (req, res) => {
   let assignedTo = req.user._id;
   if (isManagerOrAbove(req.user) && req.body.assignedTo) assignedTo = (await getAssignableUser(req.body.assignedTo))._id;
   const contact = await Contact.create({ ...data, assignedTo, createdBy: req.user._id });
+  await emitEvent('contact.created', contact, req.user._id);
+  await ContactActivity.create({ contact: contact._id, user: req.user._id, type: 'created', notes: 'Contact created' });
   await contact.populate('assignedTo', 'name email');
   res.status(201).json({ contact });
 });
@@ -104,10 +107,7 @@ exports.importMany = asyncHandler(async (req, res) => {
       if (data.email && (existingEmails.has(data.email) || seen.has(data.email))) throw new ApiError(409, `Customer with email ${data.email} already exists`);
       let assignedTo = req.user._id;
       if (isManagerOrAbove(req.user) && row.assignedTo) assignedTo = (await getAssignableUser(row.assignedTo))._id;
-      const document = new Contact({ ...data, assignedTo, createdBy: req.user._id });
-      const validationError = document.validateSync();
-      if (validationError) throw new ApiError(400, Object.values(validationError.errors).map((item) => item.message).join(', '));
-      documents.push(document);
+      documents.push({ ...data, assignedTo, createdBy: req.user._id });
       if (data.email) seen.add(data.email);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
@@ -125,17 +125,28 @@ exports.update = asyncHandler(async (req, res) => {
   if (data.email && await Contact.exists({ _id: { $ne: contact._id }, ...await contactScope(req.user), email: data.email.toLowerCase() })) throw new ApiError(409, 'A customer with this email already exists in your workspace');
   if (data.lead) await getAccessibleLead(data.lead, req.user);
   if (data.lead === '' || data.lead === null) data.lead = undefined;
+  const previousStatus = contact.status || 'Active';
+  const previousAssignee = contact.assignedTo;
+  const changedFields = Object.entries(data).filter(([key, value]) => JSON.stringify(contact[key] ?? null) !== JSON.stringify(value ?? null)).map(([key]) => key);
   if (isManagerOrAbove(req.user) && req.body.assignedTo) contact.assignedTo = (await getAssignableUser(req.body.assignedTo))._id;
   else if (isManagerOrAbove(req.user) && req.body.assignedTo === '') contact.assignedTo = undefined;
+  const ownerChanged = String(previousAssignee || '') !== String(contact.assignedTo || '');
   Object.assign(contact, data);
   await contact.save();
+  await emitEvent('contact.updated', contact, req.user._id);
+  if (previousStatus !== (contact.status || 'Active')) {
+    await ContactActivity.create({ contact: contact._id, user: req.user._id, type: 'status_change', notes: `Status changed from ${previousStatus} to ${contact.status || 'Active'}` });
+  }
+  if (changedFields.some((key) => key !== 'status') || ownerChanged) {
+    await ContactActivity.create({ contact: contact._id, user: req.user._id, type: 'updated', notes: 'Contact profile updated' });
+  }
   await contact.populate('assignedTo', 'name email');
   res.json({ contact });
 });
 
 exports.get = asyncHandler(async (req, res) => {
   const contact = await loadAccessibleContact(req.params.id, req.user);
-  await contact.populate([{ path: 'lead', select: 'name stage' }, { path: 'assignedTo', select: 'name email' }]);
+  await contact.populate([{ path: 'lead', select: 'name stage source' }, { path: 'assignedTo', select: 'name email' }]);
   const activities = await ContactActivity.find({ contact: contact._id }).populate('user', 'name').sort({ createdAt: -1 }).limit(100);
   const purchases = await Purchase.find({ contact: contact._id }).sort({ purchasedAt: -1 }).limit(100);
   res.json({ contact, activities, purchases });
@@ -169,4 +180,36 @@ exports.remove = asyncHandler(async (req, res) => {
   await Purchase.deleteMany({ contact: contact._id });
   await contact.deleteOne();
   res.json({ message: 'Contact deleted' });
+});
+
+exports.bulkUpdateStatus = asyncHandler(async (req, res) => {
+  const ids = req.body?.ids;
+  const { status } = req.body || {};
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100) throw new ApiError(400, 'Select between 1 and 100 contacts');
+  if (!['Active', 'At Risk', 'Inactive'].includes(status)) throw new ApiError(400, 'Invalid customer status');
+  const uniqueIds = [...new Set(ids)];
+  for (const id of uniqueIds) await loadAccessibleContact(id, req.user);
+  for (const id of uniqueIds) {
+    const contact = await Contact.findById(id);
+    const previousStatus = contact.status || 'Active';
+    if (previousStatus === status) continue;
+    contact.status = status;
+    await contact.save();
+    await ContactActivity.create({ contact: contact._id, user: req.user._id, type: 'status_change', notes: `Status changed from ${previousStatus} to ${status}` });
+  }
+  res.json({ updated: uniqueIds.length, status });
+});
+
+exports.bulkRemove = asyncHandler(async (req, res) => {
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100) throw new ApiError(400, 'Select between 1 and 100 contacts');
+  const uniqueIds = [...new Set(ids)];
+  const contacts = [];
+  for (const id of uniqueIds) contacts.push(await loadAccessibleContact(id, req.user));
+  for (const contact of contacts) {
+    await ContactActivity.deleteMany({ contact: contact._id });
+    await Purchase.deleteMany({ contact: contact._id });
+    await contact.deleteOne();
+  }
+  res.json({ deleted: contacts.length });
 });

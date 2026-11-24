@@ -1,32 +1,35 @@
 // Populates the database with demo accounts and sample CRM data.
-// WARNING: clears existing users, leads, contacts, tasks and activities.
+// Creates local demo data in a new database. It refuses to touch existing accounts or CRM records.
 require('dotenv').config();
-const mongoose = require('mongoose');
+const { connectDB } = require('./config/db');
 const User = require('./models/User');
 const Lead = require('./models/Lead');
 const Contact = require('./models/Contact');
 const Task = require('./models/Task');
 const Activity = require('./models/Activity');
+const Organization = require('./models/Organization');
+const OrganizationMembership = require('./models/OrganizationMembership');
+const { runWithTenant } = require('./config/tenantContext');
+const { ensureDefaultPipeline } = require('./utils/organizationSetup');
 
 const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD;
 const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD;
 const day = 24 * 60 * 60 * 1000;
 
 (async () => {
-  const uri = process.env.MONGODB_URI || process.env.MONGO_URI;
-  if (!uri) throw new Error('Set MONGODB_URI before seeding the database.');
+  const db = await connectDB();
   if (!ADMIN_PASSWORD || ADMIN_PASSWORD.length < 16) {
     throw new Error('Set SEED_ADMIN_PASSWORD to a unique value of at least 16 characters before seeding.');
   }
   if (!DEMO_PASSWORD || DEMO_PASSWORD.length < 16) {
     throw new Error('Set SEED_DEMO_PASSWORD to a unique value of at least 16 characters before seeding.');
   }
-  await mongoose.connect(uri);
-  await Promise.all([User.deleteMany({}), Lead.deleteMany({}), Contact.deleteMany({}), Task.deleteMany({}), Activity.deleteMany({})]);
+  const existingUsers = await User.countDocuments();
+  if (existingUsers) throw new Error('Seed refused: this database already has users. Back up and use a separate empty database for demo data.');
 
   const admin = await User.create({
     name: 'Sagar Admin',
-    email: 'admin@crm.test',
+    email: 'admin@gmail.com',
     username: 'admin',
     password: ADMIN_PASSWORD,
     role: 'superadmin',
@@ -35,6 +38,13 @@ const day = 24 * 60 * 60 * 1000;
   const agent1 = await User.create({ name: 'Prashant Agent', email: 'agent1@crm.test', password: DEMO_PASSWORD, role: 'agent' });
   const agent2 = await User.create({ name: 'Rahul Agent', email: 'agent2@crm.test', password: DEMO_PASSWORD, role: 'agent' });
 
+  const organization = await Organization.create({ name: 'Northstar CRM', slug: 'northstar-demo', createdBy: admin._id, status: 'active' });
+  for (const [user, role] of [[admin, 'owner'], [manager, 'admin'], [agent1, 'sales_rep'], [agent2, 'sales_rep']]) {
+    await OrganizationMembership.create({ organization: organization._id, user: user._id, role, status: 'active', invitedBy: admin._id });
+  }
+  await ensureDefaultPipeline(db, organization._id);
+
+  await runWithTenant(organization._id, async () => {
   const sample = [
     ['Aarav Mehta', 'Mehta Textiles', 'Website', 'New'],
     ['Priya Nair', 'Nair Logistics', 'Referral', 'Contacted'],
@@ -101,11 +111,11 @@ const day = 24 * 60 * 60 * 1000;
       createdBy: manager._id,
     });
   }
+  });
 
   console.log('Seed complete. Demo accounts:');
   console.log(`  ${admin.role.padEnd(10)} username: admin (password supplied through SEED_ADMIN_PASSWORD)`);
   [manager, agent1, agent2].forEach((u) => console.log(`  ${u.role.padEnd(10)} ${u.email} (password supplied through SEED_DEMO_PASSWORD)`));
-  await mongoose.disconnect();
 })().catch((err) => {
   console.error(err);
   process.exit(1);

@@ -1,10 +1,20 @@
 import axios from 'axios';
 
-const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api' });
+const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api', withCredentials: true });
+
+const cookieValue = (name) => {
+  const prefix = `${name}=`;
+  const part = document.cookie.split(';').map((value) => value.trim()).find((value) => value.startsWith(prefix));
+  if (!part) return '';
+  try { return decodeURIComponent(part.slice(prefix.length)); } catch { return ''; }
+};
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('crm_token');
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  const method = String(config.method || 'get').toUpperCase();
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const csrf = cookieValue('crm_csrf');
+    if (csrf) config.headers['X-CSRF-Token'] = csrf;
+  }
   return config;
 });
 
@@ -30,7 +40,7 @@ export const STAGES = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation
 export const SOURCES = ['Website', 'Referral', 'Social Media', 'Email Campaign', 'Cold Call', 'Event', 'Other'];
 export const TASK_STATUSES = ['Pending', 'In Progress', 'Completed'];
 export const PRIORITIES = ['Low', 'Medium', 'High'];
-export const ROLE_LABELS = { superadmin: 'Super Admin', manager: 'Admin / Manager', agent: 'Salesman / Agent' };
+export const ROLE_LABELS = { owner: 'Organization owner', admin: 'Organization admin', sales_manager: 'Sales manager', sales_rep: 'Sales representative', viewer: 'Viewer', superadmin: 'Organization owner', manager: 'Organization admin', agent: 'Sales representative' };
 
 const dateZone = () => localStorage.getItem('crm_timezone') || undefined;
 export const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', ...(dateZone() ? { timeZone: dateZone() } : {}) }) : '—');

@@ -2,14 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api, { errMsg, fmtDate, fmtDateTime, fmtMoney, STAGES, SOURCES, TASK_STATUSES, toInputDate } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { Alert, Empty, StageBadge } from '../components/ui.jsx';
+import { Alert, Empty, Modal, StageBadge } from '../components/ui.jsx';
+import { useToast } from '../ToastContext.jsx';
 
 const ACTIVITY_TYPES = ['note', 'call', 'email', 'meeting'];
 
 export default function LeadDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isManager } = useAuth();
+  const { isManager, canWrite } = useAuth();
+  const toast = useToast();
   const [data, setData] = useState(null);
   const [team, setTeam] = useState([]);
   const [error, setError] = useState('');
@@ -17,6 +19,8 @@ export default function LeadDetail() {
   const [taskForm, setTaskForm] = useState({ title: '', dueDate: '' });
   const [edit, setEdit] = useState(false);
   const [editForm, setEditForm] = useState(null);
+  const [showConvert, setShowConvert] = useState(false);
+  const [converting, setConverting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -61,14 +65,14 @@ export default function LeadDetail() {
           <h2>{lead.name}</h2>
           <div className="muted">{lead.organization || 'No organization'}</div>
         </div>
-        <div className="lead-actions"><StageBadge stage={lead.stage} /><button className="btn" type="button" onClick={() => setEdit((value) => !value)}>{edit ? 'Cancel edit' : 'Edit record'}</button>{lead.stage === 'Converted' ? <Link className="btn" to={contacts[0] ? `/contacts/${contacts[0]._id}` : '/contacts'}>Open customer</Link> : <button className="btn primary" type="button" onClick={async () => { try { const response = await api.post(`/leads/${id}/convert`); navigate(`/contacts/${response.data.contact._id}`); } catch (e) { setError(errMsg(e)); } }}>Convert to customer</button>}</div>
+        <div className="lead-actions"><StageBadge stage={lead.stage} />{canWrite && <button className="btn" type="button" onClick={() => setEdit((value) => !value)}>{edit ? 'Cancel edit' : 'Edit record'}</button>}{lead.stage === 'Converted' ? <Link className="btn" to={contacts[0] ? `/contacts/${contacts[0]._id}` : '/contacts'}>Open customer</Link> : canWrite && <button className="btn primary" type="button" onClick={() => setShowConvert(true)}>Convert to customer</button>}</div>
       </div>
       <Alert>{error}</Alert>
 
       <div className="grid-2">
         <div className="card">
           <h3>Opportunity details</h3>
-          {edit ? <form className="form-grid" onSubmit={(e) => { e.preventDefault(); run(async () => { await api.patch(`/leads/${id}`, editForm); setEdit(false); }); }}>
+          {edit && canWrite ? <form className="form-grid" onSubmit={(e) => { e.preventDefault(); run(async () => { await api.patch(`/leads/${id}`, editForm); setEdit(false); }); }}>
             {(isManager ? ['name', 'organization', 'email', 'phone'] : ['organization', 'email', 'phone']).map((key) => <label className="field" key={key}><span>{key[0].toUpperCase() + key.slice(1)}</span><input type={key === 'email' ? 'email' : 'text'} value={editForm[key]} onChange={(e) => setEditForm({ ...editForm, [key]: e.target.value })} /></label>)}
             {isManager && <label className="field"><span>Source</span><select value={editForm.source} onChange={(e) => setEditForm({ ...editForm, source: e.target.value })}>{SOURCES.map((source) => <option key={source}>{source}</option>)}</select></label>}
             <label className="field"><span>Estimated deal value ({localStorage.getItem('crm_currency') || 'USD'})</span><input type="number" min="0" step="100" value={editForm.dealValue} onChange={(e) => setEditForm({ ...editForm, dealValue: e.target.value })} /></label>
@@ -91,11 +95,17 @@ export default function LeadDetail() {
             <dd>{lead.source}</dd>
             <dt>Created</dt>
             <dd>{fmtDate(lead.createdAt)}</dd>
+            <dt>Last activity</dt>
+            <dd>{activities[0]?.createdAt ? fmtDateTime(activities[0].createdAt) : 'No activity recorded'}</dd>
+            <dt>Owner</dt>
+            <dd>{lead.assignedTo?.name || 'Unassigned'}</dd>
+            <dt>Lead score</dt>
+            <dd><span className={`score-pill ${(lead.score || 0) >= 70 ? 'score-high' : (lead.score || 0) >= 40 ? 'score-medium' : 'score-low'}`}>{lead.score ?? 10} / 100</span><span className="muted small"> Field, source, value and stage rules</span></dd>
             <dt>Notes</dt>
             <dd>{lead.notes || '—'}</dd>
           </dl>
 
-          <div className="inline-controls">
+          {canWrite && <div className="inline-controls">
             <label className="field">
               <span>Pipeline stage</span>
               <select value={lead.stage} onChange={(e) => run(() => api.patch(`/leads/${id}/stage`, { stage: e.target.value }))}>
@@ -125,7 +135,7 @@ export default function LeadDetail() {
                 <div>{lead.assignedTo ? lead.assignedTo.name : '—'}</div>
               </div>
             )}
-          </div>
+          </div>}
           </>}
 
           {isManager && (
@@ -167,16 +177,16 @@ export default function LeadDetail() {
                       Due {fmtDate(t.dueDate)} · {t.assignedTo ? t.assignedTo.name : ''}
                     </div>
                   </div>
-                  <select value={t.status} onChange={(e) => run(() => api.patch(`/tasks/${t._id}`, { status: e.target.value }))}>
+                  {canWrite ? <select value={t.status} onChange={(e) => run(() => api.patch(`/tasks/${t._id}`, { status: e.target.value }))}>
                     {TASK_STATUSES.map((s) => (
                       <option key={s}>{s}</option>
                     ))}
-                  </select>
+                  </select> : t.status}
                 </li>
               ))}
             </ul>
           )}
-          <form
+          {canWrite && <form
             className="inline-form"
             onSubmit={(e) => {
               e.preventDefault();
@@ -189,13 +199,13 @@ export default function LeadDetail() {
             <input placeholder="New follow-up task" value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} required />
             <input type="date" value={taskForm.dueDate} onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })} required />
             <button className="btn primary">Add</button>
-          </form>
+          </form>}
         </div>
       </div>
 
       <div className="card">
         <h3>Interaction history</h3>
-        <form
+        {canWrite && <form
           className="inline-form"
           onSubmit={(e) => {
             e.preventDefault();
@@ -212,7 +222,7 @@ export default function LeadDetail() {
           </select>
           <input placeholder="Add a note or log an interaction" value={note.notes} onChange={(e) => setNote({ ...note, notes: e.target.value })} required />
           <button className="btn primary">Log</button>
-        </form>
+        </form>}
         {activities.length === 0 ? (
           <Empty>No activity recorded.</Empty>
         ) : (
@@ -229,6 +239,8 @@ export default function LeadDetail() {
           </ul>
         )}
       </div>
+
+      {showConvert && <Modal title="Review lead conversion" onClose={() => !converting && setShowConvert(false)}><div className="conversion-review"><p>Review the lead details that will be carried into a customer record. Conversion keeps the lead and its activity history; an existing matching customer may be linked by the backend.</p><dl className="details"><dt>Name</dt><dd>{lead.name}</dd><dt>Email</dt><dd>{lead.email || 'Not provided'}</dd><dt>Phone</dt><dd>{lead.phone || 'Not provided'}</dd><dt>Organization</dt><dd>{lead.organization || 'Not provided'}</dd><dt>Source</dt><dd>{lead.source}</dd><dt>Current stage</dt><dd><StageBadge stage={lead.stage} /></dd><dt>Notes</dt><dd>{lead.notes || 'No notes'}</dd></dl><Alert kind="warning">This will mark the lead as Converted and create or link a customer record. Existing lead history will remain available.</Alert><div className="form-actions"><button className="btn" onClick={() => setShowConvert(false)} disabled={converting}>Cancel</button><button className="btn primary" disabled={converting} onClick={async () => { setConverting(true); try { const response = await api.post(`/leads/${id}/convert`); toast('Lead converted to customer'); navigate(`/contacts/${response.data.contact._id}`); } catch (e) { setError(errMsg(e)); setShowConvert(false); } finally { setConverting(false); } }}>{converting ? 'Converting…' : 'Confirm conversion'}</button></div></div></Modal>}
     </div>
   );
 }

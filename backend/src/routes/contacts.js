@@ -1,10 +1,12 @@
 const router = require('express').Router();
-const { protect } = require('../middleware/auth');
+const { protect, preventViewerWrites } = require('../middleware/auth');
 const c = require('../controllers/contactController');
 
-router.use(protect);
+router.use(protect, preventViewerWrites);
 
 router.get('/', c.list);
+router.patch('/bulk/status', c.bulkUpdateStatus);
+router.post('/bulk/delete', c.bulkRemove);
 router.get('/:id', c.get);
 router.post('/', c.create);
 router.post('/import', c.importMany);

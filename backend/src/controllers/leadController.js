@@ -2,12 +2,13 @@ const Lead = require('../models/Lead');
 const Task = require('../models/Task');
 const Contact = require('../models/Contact');
 const Activity = require('../models/Activity');
+const ContactActivity = require('../models/ContactActivity');
 const { STAGES, SOURCES, MANUAL_ACTIVITY_TYPES } = require('../config/constants');
 const { ApiError, asyncHandler } = require('../middleware/error');
 const { isManagerOrAbove } = require('../middleware/auth');
 const {
   escapeRegex,
-  assertObjectId,
+  assertId,
   isValidEmail,
   leadScope,
   getAccessibleLead,
@@ -15,6 +16,7 @@ const {
   paginate,
   pick,
 } = require('../utils/helpers');
+const { emitEvent } = require('../services/phase10');
 
 const validateLeadFields = (data) => {
   if (data.name !== undefined && (typeof data.name !== 'string' || !data.name.trim())) {
@@ -35,6 +37,7 @@ const ensureCustomerForLead = async (lead, user) => {
   if (!contact && lead.email) contact = await Contact.findOne({ email: lead.email, ...access });
   if (!contact) {
     contact = await Contact.create({ name: lead.name, email: lead.email, phone: lead.phone, organization: lead.organization, lead: lead._id, assignedTo: lead.assignedTo, createdBy: user._id, category: 'Customer', status: 'Active', lifetimeValue: lead.dealValue || 0 });
+    await ContactActivity.create({ contact: contact._id, user: user._id, type: 'created', notes: 'Customer created from lead conversion' });
   } else if (!contact.lead) {
     contact.lead = lead._id;
     await contact.save();
@@ -65,7 +68,7 @@ exports.list = asyncHandler(async (req, res) => {
   if (assignedTo && isManagerOrAbove(req.user)) {
     if (assignedTo === 'unassigned') filter.assignedTo = null;
     else {
-      assertObjectId(assignedTo, 'assignee id');
+      assertId(assignedTo, 'assignee id');
       filter.assignedTo = assignedTo;
     }
   }
@@ -106,7 +109,9 @@ exports.create = asyncHandler(async (req, res) => {
   }
 
   const lead = await Lead.create({ ...data, assignedTo: assignee, createdBy: req.user._id, ...(data.stage === 'Converted' ? { convertedAt: new Date() } : {}) });
+  await emitEvent('lead.created', lead, req.user._id);
   await Activity.create({ lead: lead._id, user: req.user._id, type: 'created', notes: 'Lead created' });
+  if (lead.stage === 'Converted') await ensureCustomerForLead(lead, req.user);
   await lead.populate('assignedTo', 'name email');
   res.status(201).json({ lead });
 });
@@ -159,11 +164,6 @@ exports.importMany = asyncHandler(async (req, res) => {
     const assignedTo = isManagerOrAbove(req.user) ? undefined : req.user._id;
     const lead = new Lead({ ...data, assignedTo, createdBy: req.user._id });
     if (lead.stage === 'Converted') lead.convertedAt = new Date();
-    const validationError = lead.validateSync();
-    if (validationError) {
-      errors.push({ row: rowNumber, message: Object.values(validationError.errors).map((item) => item.message).join(', ') });
-      return;
-    }
     documents.push(lead);
   });
 
@@ -198,8 +198,11 @@ exports.update = asyncHandler(async (req, res) => {
     : ['email', 'phone', 'organization', 'notes', 'dealValue', 'probability', 'expectedCloseDate', 'priority'];
   const data = pick(req.body || {}, allowed);
   validateLeadFields(data);
+  const changedFields = Object.entries(data).filter(([key, value]) => JSON.stringify(lead[key] ?? null) !== JSON.stringify(value ?? null)).map(([key]) => key);
   Object.assign(lead, data);
   await lead.save();
+  await emitEvent('lead.updated', lead, req.user._id);
+  if (changedFields.length) await Activity.create({ lead: lead._id, user: req.user._id, type: 'updated', notes: `Lead details updated: ${changedFields.join(', ')}` });
   await lead.populate('assignedTo', 'name email');
   res.json({ lead });
 });
@@ -273,4 +276,41 @@ exports.remove = asyncHandler(async (req, res) => {
   ]);
   await lead.deleteOne();
   res.json({ message: 'Lead deleted' });
+});
+
+exports.bulkSetStage = asyncHandler(async (req, res) => {
+  const ids = req.body?.ids;
+  const { stage } = req.body || {};
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100) throw new ApiError(400, 'Select between 1 and 100 leads');
+  if (!STAGES.includes(stage)) throw new ApiError(400, `Stage must be one of: ${STAGES.join(', ')}`);
+  const uniqueIds = [...new Set(ids)];
+  for (const id of uniqueIds) await getAccessibleLead(id, req.user);
+  for (const id of uniqueIds) {
+    const lead = await Lead.findById(id);
+    if (lead.stage === stage) continue;
+    const previous = lead.stage;
+    lead.stage = stage;
+    if (stage === 'Converted') lead.convertedAt = lead.convertedAt || new Date();
+    await lead.save();
+    await Activity.create({ lead: lead._id, user: req.user._id, type: 'stage_change', notes: `Stage changed from ${previous} to ${stage}` });
+    if (stage === 'Converted') await ensureCustomerForLead(lead, req.user);
+  }
+  res.json({ updated: uniqueIds.length, stage });
+});
+
+exports.bulkRemove = asyncHandler(async (req, res) => {
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100) throw new ApiError(400, 'Select between 1 and 100 leads');
+  const uniqueIds = [...new Set(ids)];
+  const leads = [];
+  for (const id of uniqueIds) leads.push(await getAccessibleLead(id, req.user));
+  for (const lead of leads) {
+    await Promise.all([
+      Task.deleteMany({ lead: lead._id }),
+      Activity.deleteMany({ lead: lead._id }),
+      Contact.updateMany({ lead: lead._id }, { $unset: { lead: 1 } }),
+    ]);
+    await lead.deleteOne();
+  }
+  res.json({ deleted: leads.length });
 });

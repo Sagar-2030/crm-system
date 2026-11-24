@@ -1,10 +1,12 @@
 const router = require('express').Router();
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, preventViewerWrites } = require('../middleware/auth');
 const c = require('../controllers/leadController');
 
-router.use(protect);
+router.use(protect, preventViewerWrites);
 
 router.get('/', c.list);
+router.patch('/bulk/stage', c.bulkSetStage);
+router.post('/bulk/delete', authorize('superadmin', 'manager'), c.bulkRemove);
 router.get('/board', c.board);
 router.post('/', c.create);
 router.post('/import', c.importMany);

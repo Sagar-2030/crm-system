@@ -1,8 +1,8 @@
 const router = require('express').Router();
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, preventViewerWrites } = require('../middleware/auth');
 const c = require('../controllers/taskController');
 
-router.use(protect);
+router.use(protect, preventViewerWrites);
 
 router.get('/notifications', c.notifications);
 router.get('/', c.list);

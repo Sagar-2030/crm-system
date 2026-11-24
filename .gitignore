@@ -6,9 +6,14 @@ dist/
 build/
 coverage/
 .vercel/
+.vite/
 *.log
+*.pid
 *.dump
 *.bson
+backend/data/*.sqlite
+backend/data/*.sqlite-shm
+backend/data/*.sqlite-wal
 *.pem
 *.key
 *.p12

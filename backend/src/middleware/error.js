@@ -23,15 +23,18 @@ const errorHandler = (err, req, res, next) => {
   } else if (err.name === 'CastError') {
     status = 400;
     message = `Invalid value for ${err.path}`;
-  } else if (err.code === 11000) {
+  } else if (err.code === 11000 || err.code === '23505') {
     status = 409;
     message = 'A record with that value already exists';
+  } else if (err.code === '22P02' || err.code === '23503') {
+    status = 400;
+    message = 'Invalid record value';
   }
 
   if (status >= 500) {
     // Keep credentials, request bodies, and database error details out of logs.
     console.error('API request failed', { name: err.name, method: req.method, path: req.path });
-    message = 'Internal server error';
+    if (!err.expose) message = 'Internal server error';
     details = undefined;
   }
 

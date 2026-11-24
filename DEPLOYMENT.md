@@ -1,86 +1,74 @@
-# Vercel Deployment
+# Local setup and deployment notes
 
-This repository keeps the existing React/Vite frontend and Express/Mongoose API as two Vercel services in one project. The `backend` Express service receives `/api/*`; the `frontend` Vite service receives all other paths and serves the SPA fallback. MongoDB Atlas is the persistent database. The Express app can still run locally with `npm start`.
+## Local setup
 
-## 1. Prepare the repository on GitHub
+Requirements: Node.js 18 or newer.
 
-1. Create a private GitHub repository and push this project, including `api/`, `backend/`, `frontend/`, `vercel.json`, and this guide.
-2. Confirm `.env` files and `node_modules` are not committed. `.gitignore` excludes `.env`, dependencies, and build output. Commit only the `.env.example` templates.
-3. Do not publish demo users or the seeded demo password in a real CRM. If demo data was seeded into a production database, change or remove those accounts before opening the app to users.
-
-## 2. Configure MongoDB Atlas
-
-1. Create an Atlas cluster and a dedicated database user with access only to the CRM database.
-2. Configure Atlas Network Access for your deployment. Vercel functions do not have a fixed outbound IP on standard plans; use the network policy appropriate for your Atlas plan and security requirements (often `0.0.0.0/0` with strong database credentials and TLS), or use a deployment/network plan with fixed egress IPs.
-3. Copy the Atlas connection string, replace its placeholders, and include the intended database name. URL-encode special characters in the username and password.
-4. Keep backups enabled for production data. Never put the URI in frontend variables or source control.
-
-### Create the first administrator
-
-The current CRM has sign-in and administrator-managed user creation, but no public self-registration route. To bootstrap a new, empty production database, run the existing seed script once from a trusted machine with `MONGODB_URI`, `SEED_ADMIN_PASSWORD`, and `SEED_DEMO_PASSWORD` set securely. Set the two seed passwords to separate unique values of at least 16 characters. **The seed script deletes existing users, leads, contacts, tasks, and activities before loading sample data. Never run it against a database containing data you need.** Sign in with the administrator username `admin` and the password you supplied, change it in Settings, and remove the sample accounts and records before inviting real users. Do not leave the demo accounts active.
-
-## 3. Import into Vercel
-
-1. In Vercel, choose **Add New → Project**, connect GitHub, and import the repository.
-2. Keep the project root at the repository root. Set the Vercel project framework to **Services** (if enabled for your account); Vercel requires this project framework together with the `services` key to build services mode.
-3. `vercel.json` defines independent Express and Vite builds, exposes `/api/*` to the backend, routes other paths to the frontend, and provides the frontend SPA fallback. Backend packages install from `backend/package-lock.json`; frontend packages install from `frontend/package-lock.json`. The backend Express entrypoint is `backend/server.js` and its function duration is capped at 30 seconds.
-4. There are no service bindings: browser API calls use the public same-origin `/api` path, and the backend connects to MongoDB Atlas directly. A binding is only needed for server-side calls from one Vercel service to another.
-
-## 4. Set environment variables
-
-Add these variables in Vercel **Project → Settings → Environment Variables** for Production (and Preview if desired):
-
-| Variable | Required | Value |
-| --- | --- | --- |
-| `MONGODB_URI` | Yes | Atlas connection string with database name |
-| `JWT_SECRET` | Yes | Random secret of at least 32 characters; generate a separate value per environment |
-| `JWT_EXPIRES_IN` | No | Token lifetime; defaults to `8h` |
-| `CLIENT_ORIGIN` | No, same-origin deployment | Comma-separated exact HTTPS origins allowed to call the API from browsers; use your production and preview origins as needed |
-| `NODE_ENV` | Set by Vercel | Vercel sets `production` for production deployments |
-| `MONGODB_MAX_POOL_SIZE` | No | Optional connection pool cap; defaults to `10` |
-| `VITE_API_URL` | No, same project | Leave unset/empty to call the same-project `/api`; for a separately hosted API use its public HTTPS URL ending in `/api` |
-
-Only `VITE_*` values are embedded into browser assets. Never use a `VITE_` prefix for a credential or secret. The frontend `.env.example` documents the optional API URL. Backend values are in `backend/.env.example`.
-
-After changing environment variables, redeploy so both the function and frontend build receive the updated values. If using a separate API host, configure its `CLIENT_ORIGIN` allowlist and set the Vercel frontend's `VITE_API_URL` to that host.
-
-## 5. Deploy
-
-1. Deploy the project from the Vercel dashboard or push to the connected branch.
-2. Wait for both service builds to complete. Review build and function logs for missing environment variables or dependency errors.
-3. Open the deployment URL over HTTPS. Add the production hostname to `CLIENT_ORIGIN` only when cross-origin access is needed; a same-project `/api` call does not need CORS.
-4. Use a controlled admin account to create users and verify account roles. Do not use the sample admin credentials on a public deployment.
-
-## 6. Production verification
-
-The deployment is not considered verified until its actual URL and database have been checked. On the deployed URL:
-
-1. Open `/api/health` and confirm it returns `{"status":"ok"}` (this endpoint also waits for a successful database connection).
-2. Sign in with the provisioned administrator account; confirm invalid credentials are rejected and protected requests without a token return `401`.
-3. Sign in as an administrator and exercise the dashboard, customers (create/edit/delete), leads, pipeline stage changes, tasks, reports, and user/role protections.
-4. Refresh `/leads`, `/contacts`, `/pipeline`, `/reports`, and a lead/contact detail URL directly. Confirm the SPA loads and API requests still go to `/api`.
-5. Check the deployed app at desktop and phone widths, and inspect Vercel function logs after API requests.
-
-No production URL is verified merely by a successful local build.
-
-## 7. Local checks before deployment
-
-From the repository root, run:
-
-```bash
-npm ci --prefix backend
-npm ci --prefix frontend
-npm --prefix frontend run build
+```powershell
+npm.cmd ci --prefix backend
+npm.cmd ci --prefix frontend
+Copy-Item backend/.env.example backend/.env
 ```
 
-For local API use, copy `backend/.env.example` to `backend/.env`, set `MONGODB_URI` and `JWT_SECRET`, then run `npm --prefix backend start`. The Vite dev server proxies `/api` to `http://localhost:5000` by default. Set `VITE_DEV_API_PROXY` to override that local target. Do not use local environment values in Vercel unless intentionally configured.
+Set `BOOTSTRAP_SECRET` in `backend/.env` to a private random value of at least 32 characters. Generate one with:
 
-## Troubleshooting
+```powershell
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
 
-- **Function returns 500:** Check Vercel function logs and confirm `MONGODB_URI` and `JWT_SECRET` are present in the deployment environment. The API intentionally returns a generic error body for server failures.
-- **MongoDB selection timeout:** Verify Atlas database user/password, database name, URL encoding, cluster availability, and Network Access rules. Vercel serverless outbound IPs may not be fixed.
-- **CORS error:** Same-project hosting should use the default `/api` URL. For a separate API, add the exact frontend origin (scheme and hostname, no path) to `CLIENT_ORIGIN`, and set `VITE_API_URL` to the API's HTTPS `/api` base URL.
-- **API 404:** Confirm the project framework is **Services**, the top-level `/api/(.*)` rewrite targets `backend`, and the Express routes continue to use the `/api` prefix.
-- **Refresh returns 404:** Confirm the project root is the repository root and `vercel.json` is present; redeploy after correcting project settings.
-- **Stale or invalid login:** Check `JWT_SECRET` is stable between invocations and that the user is active. Changing the secret invalidates all existing tokens.
-- **Build fails:** Review Vercel build logs and run the local checks above with Node.js 18 or newer. Ensure Vercel uses the repository root and the lockfiles are committed.
+Start the API and web app in separate terminals:
+
+```powershell
+npm.cmd --prefix backend run dev
+npm.cmd --prefix frontend run dev
+```
+
+Open `http://localhost:5173`, choose **Set up the first workspace**, and enter the configured bootstrap secret. Setup works only while the database has no users and records a one-time completion marker. Remove or rotate the bootstrap secret after setup. Existing databases migrated from earlier CRM versions already contain users; sign in with an existing account instead.
+
+The optional demo seed creates local sample data only in an empty database and refuses to run when users exist:
+
+```powershell
+npm.cmd --prefix backend run seed
+```
+
+It requires `SEED_ADMIN_PASSWORD` and `SEED_DEMO_PASSWORD`. It does not clear an existing CRM database.
+
+## Production configuration
+
+The repository currently runs Express with `sql.js` and a persistent SQLite file. It has no PostgreSQL or Redis driver, service configuration, or production container/reverse-proxy definition. Treat this deployment as a single backend instance with durable local storage; it is not ready for horizontal scaling or multi-instance production use.
+
+Configure these values through the deployment environment, never commit secrets:
+
+| Variable | Use |
+| --- | --- |
+| `NODE_ENV=production` | Enables HTTPS-only `Secure` session and CSRF cookies. |
+| `PORT` | API listener port; defaults to `5000`. |
+| `SQLITE_DB_PATH` | Persistent database path on durable storage. |
+| `CLIENT_ORIGIN` | Comma-separated exact browser origins allowed by CORS. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | SMTP server settings for invitation email delivery. |
+| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP credentials and the sender address used for invitations. Store credentials in deployment secrets. |
+| `BOOTSTRAP_SECRET` | Random one-time setup secret; remove after bootstrap. |
+| `ALLOW_LEGACY_BEARER` | Keep `false`; compatibility mode is prohibited in production. |
+
+Serve the frontend and API over HTTPS on the same site. Configure the reverse proxy to preserve the exact public `Host` and `Origin`, forward HTTPS correctly, limit request sizes, and route `/api` to Express. The app sets HttpOnly, Secure, SameSite=Lax cookies and checks a CSRF header for cookie-authenticated writes. The browser never receives a session bearer token.
+
+For Gmail SMTP, set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, and use the sending Gmail address for `SMTP_USER` and `SMTP_FROM`. Set `SMTP_PASSWORD` to a Google App Password (not the Gmail account password); Google requires 2-Step Verification to create one. Set `CLIENT_ORIGIN` to the public frontend URL so invitation links open the deployed app. Restart the backend after setting these values. In local development, the same settings can be placed in `backend/.env`; never commit SMTP credentials.
+
+`GET /api/health` is the basic health check. Express uses Helmet, exact-origin credentialed CORS, bounded JSON bodies, correlation IDs, and rate limits for login, signup, bootstrap, and invitations. On `SIGINT` or `SIGTERM`, it stops accepting requests and closes the HTTP server.
+
+## Database migration, backup, and rollback
+
+On startup, schema migration version 4 adds organization and membership tables, adds tenant IDs and indexes to CRM entities, adds account identity fields, creates the legacy workspace, maps legacy user roles to workspace roles, copies legacy workspace settings, and assigns existing records to that workspace. When an existing database has not applied version 4, the app first creates a timestamped `.pre-phase8-*.bak` copy beside the SQLite file, then performs the additive migration in a SQLite transaction. It does not delete existing CRM records. Keep a separate stopped-service backup before deploying as well.
+
+For a consistent backup, stop the backend before copying `backend/data/crm.sqlite` (or the path configured by `SQLITE_DB_PATH`). Keep the backup outside the application directory. To restore or roll back, stop the backend, preserve the current file separately, restore the pre-upgrade backup to the configured path, and start the previous application version. Do not attempt to remove migration columns manually.
+
+No PostgreSQL migration has been performed. Before production multi-user deployment, provision PostgreSQL and shared session storage, write and review an ID-preserving importer for every table, add composite tenant foreign keys and tenant indexes, back up SQLite, import in a maintenance window, compare per-tenant row counts and relationships, validate reports and permissions, then switch traffic. Keep SQLite unchanged until that verification succeeds; rollback by restoring the SQLite backup and prior application version.
+
+## Current deployment limitations
+
+- `sql.js` loads SQLite into process memory and writes the database file; multiple backend instances must not share this setup.
+- Database-backed sessions persist across restarts of one instance, but there is no safe shared session service for horizontally scaled instances.
+- Invitations and resends are emailed through configured SMTP; when SMTP is not configured, the owner/admin interface provides a link to share manually.
+- Password reset and email-verification delivery are not implemented. Accounts stay marked unverified until a mail workflow is added.
+- There is no platform-wide Super Admin console. The legacy Super Admin is migrated to an organization owner; workspace RBAC is enforced server-side.
+- No browser automation or lint script is configured. Run the backend test suite and production frontend build before deployment.

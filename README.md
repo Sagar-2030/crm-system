@@ -1,135 +1,91 @@
 # Customer Relationship Management System
 
-A full-stack CRM prototype built from the project synopsis (Lingaya's Vidyapeeth, B.Tech CSE).
+A full-stack CRM built with React, Express, SQLite, bcrypt password hashing, and Recharts.
 
-**Stack:** React (Vite) · Node.js + Express · MongoDB + Mongoose · JWT · bcrypt hashing · Recharts
+## Phase 8 workspace security
+
+The app supports isolated organizations, organization memberships, invitations, workspace switching, and server-enforced owner/admin/sales roles. Browser authentication uses HttpOnly cookies and CSRF protection. SQLite stores tenant IDs on CRM records and persists sessions for a single backend instance.
+
+The repository is not ready for multi-instance production deployment. Password reset and email verification delivery are also not implemented; see DEPLOYMENT.md for the verified scope and limitations.
 
 ## Features
 
-| Module | What it does |
-| --- | --- |
-| Authentication | Login with JWT, bcrypt-hashed passwords, rate-limited login endpoint, change-password API |
-| Role-based access | Super Admin, Admin/Manager, Salesman/Agent, enforced on the backend for both routes and individual records |
-| Dashboard | Live customer, revenue, MRR, retention, pipeline forecast, conversion, follow-up and meeting metrics; recent customers and team activity |
-| Workspace tools | Global search across accessible leads, customers, employees and tasks (`Ctrl+K`), plus task alerts for overdue and next-7-day follow-ups |
-| Leads | Create, search, filter (stage/source), paginate, edit, assign, delete, CSV import/export with row-level validation and duplicate-email checks, per-lead detail page |
-| Deal forecasting | Track estimated deal value, win probability, expected close date, and priority; dashboard reports open pipeline and probability-weighted forecast |
-| Customers | Profiles with company details, category/status, owner, tags, notes, lifetime value, MRR, purchase records, communication timeline, search, filters and CSV export |
-| Pipeline | Kanban board (New → Contacted → Qualified → Converted, plus Lost) with drag-and-drop stage changes |
-| Tasks | Due dates, follow-up/meeting/call/email types, priority, status, assignment, overdue alerts and upcoming meetings |
-| Interaction history | Notes, calls, emails and meetings per lead; stage changes and assignments are logged automatically |
-| Reports (managers) | Lead sources, pipeline values, customer growth, monthly revenue, team sales/targets, date filters, CSV and print/PDF |
-| User management | Employee department/title, sales targets, roles, account status and performance tracking |
-| Settings | Profile, password/session security, company identity, reporting currency/timezone, and light/dark theme |
-
-## Prerequisites
-
-- Node.js 18 or newer
-- MongoDB running locally (`mongodb://127.0.0.1:27017`) or a MongoDB Atlas connection string
+- Dashboard, leads, contacts, deals, tasks, calendar, pipeline, reports, and CSV workflows
+- Workspace profile, member and invitation management, role changes, and account security settings
+- Owner, Admin, Sales Manager, Sales Representative, and read-only Viewer roles enforced by the API
 
 ## Setup
 
-### 1. Backend
+Requirements: Node.js 18 or newer.
 
-```bash
-cd backend
-npm install
-cp .env.example .env        # set MONGODB_URI, JWT_SECRET, and seed passwords
-npm run seed                # optional demo data; clears existing CRM collections
-npm run dev                 # API on http://localhost:5000
-```
+Install dependencies and copy the environment template:
 
-### 2. Frontend
+    npm.cmd ci --prefix backend
+    npm.cmd ci --prefix frontend
+    Copy-Item backend/.env.example backend/.env
 
-```bash
-cd frontend
-npm install
-npm run dev                 # app on http://localhost:5173
-```
+Set BOOTSTRAP_SECRET in backend/.env to a private random value of at least 32 characters. Generate one with:
 
-The Vite dev server proxies `/api` to `http://localhost:5000`, so no extra configuration is needed. Set `VITE_DEV_API_PROXY` to change the local API target. See [DEPLOYMENT.md](DEPLOYMENT.md) for Vercel setup and production environment variables.
+    node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 
-### Demo accounts (after `npm run seed`)
+Start the backend and frontend in separate terminals:
 
-The seed script creates a Super Admin username `admin` and manager/agent demo accounts. Set `SEED_ADMIN_PASSWORD` and `SEED_DEMO_PASSWORD` in `backend/.env` to separate unique values of at least 16 characters before seeding. The script does not print passwords.
+    npm.cmd --prefix backend run dev
+    npm.cmd --prefix frontend run dev
 
-| Role | Login identifier |
-| --- | --- |
-| Super Admin | `admin` (also `admin@crm.test`) |
-| Admin/Manager | manager@crm.test |
-| Salesman/Agent | agent1@crm.test, agent2@crm.test |
+Open http://localhost:5173 and choose Set up the first workspace. This one-time setup is available only while the database has no users. Remove or rotate BOOTSTRAP_SECRET after setup. Existing installations should sign in with an existing account; migration version 4 creates a legacy workspace and assigns existing CRM records to it.
 
-Change or delete these accounts before any real deployment.
+Optional demo data may be seeded only into an empty database. The seed command refuses to run if users already exist and does not clear records. Configure SEED_ADMIN_PASSWORD and SEED_DEMO_PASSWORD before running:
 
-## Role matrix
+    npm.cmd --prefix backend run seed
 
-| Action | Super Admin | Manager | Agent |
-| --- | :-: | :-: | :-: |
-| View all leads / tasks / contacts | ✔ | ✔ | Own only |
-| Create leads | ✔ | ✔ | ✔ (assigned to self) |
-| Edit lead name/source | ✔ | ✔ | ✘ (contact details and notes only) |
-| Assign leads | ✔ | ✔ | ✘ |
-| Change pipeline stage | ✔ | ✔ | ✔ (own leads) |
-| Delete leads / tasks | ✔ | ✔ | ✘ |
-| Create tasks for others | ✔ | ✔ | ✘ (self only) |
-| Update task status | ✔ | ✔ | ✔ (own tasks) |
-| View reports | ✔ | ✔ | ✘ |
-| Manage users | All roles | Agents only | ✘ |
+To test invitations locally, you do not need to configure email: invite a member from **User management**, then copy the link shown and send it to them yourself. The link opens account creation with the invitation token already filled in.
 
-"Own" means records assigned to that agent. The checks live in the API (`src/middleware/auth.js`, `src/utils/helpers.js`); the React app only hides controls as a convenience.
+To send invitations automatically, configure Gmail SMTP in `backend/.env`: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER` (your sending Gmail address), `SMTP_PASSWORD` (a Google App Password), and `SMTP_FROM` (the same Gmail address). Keep `CLIENT_ORIGIN=http://localhost:5173` for local testing and restart the backend. Google App Passwords require 2-Step Verification. Never commit your `.env` or App Password.
+
+The demo seed admin can sign in as `admin@gmail.com` or with username `admin`; the password is the value of `SEED_ADMIN_PASSWORD`. Existing seeded admin records are updated to the Gmail address on startup if it is not already used by another account. The Vite development server proxies /api to http://localhost:5000. SQLite is stored in backend/data/crm.sqlite by default. See DEPLOYMENT.md for backup, migration, rollback, and production constraints.
+
+## Workspace role matrix
+
+| Capability | Owner | Admin | Sales Manager | Sales Representative | Viewer |
+| --- | --- | --- | --- | --- | --- |
+| Access active workspace records | All | All | All | Assigned/owned records | Read-only permitted views |
+| Create and update CRM records | Yes | Yes | Yes | Yes, within record rules | No |
+| Delete or bulk manage records | Yes | Yes | Yes | No | No |
+| View reports and team analytics | Yes | Yes | Yes | No | No |
+| Manage invitations and members | Yes | Yes | No | No | No |
+| Grant Owner/Admin roles | Yes | No | No | No | No |
+| Change workspace profile/status | Yes | Profile only | No | No | No |
+
+These roles apply within a workspace. There is no platform-wide Super Admin console in this phase. The API enforces membership, role, and record access; hidden frontend controls are not the security boundary.
 
 ## API overview
 
-All routes except `POST /api/auth/login` need `Authorization: Bearer <token>`.
+Browser sign-in uses HttpOnly cookies. Unsafe cookie-authenticated requests require the X-CSRF-Token header. Legacy bearer authentication is disabled by default and must remain disabled in production.
 
-```
-POST   /api/auth/login              GET    /api/auth/me
-POST   /api/auth/change-password
-
-GET    /api/users                   POST   /api/users             PATCH /api/users/:id
-
-GET    /api/leads  (?q&stage&source&assignedTo&from&to&page&limit)
-GET    /api/leads/board             POST   /api/leads
-POST   /api/leads/import            (up to 500 CSV-parsed lead records; returns row-level errors)
-GET    /api/leads/:id               PATCH  /api/leads/:id         DELETE /api/leads/:id
-PATCH  /api/leads/:id/stage         PATCH  /api/leads/:id/assign
-POST   /api/leads/:id/activities
-
-GET    /api/contacts                POST   /api/contacts
-GET    /api/contacts/:id            PATCH  /api/contacts/:id        DELETE /api/contacts/:id
-POST   /api/contacts/:id/activities POST   /api/contacts/:id/purchases
-
-GET    /api/tasks  (?q&status&lead&overdue&assignedTo&page)
-GET    /api/tasks/notifications  (overdue and next-7-day tasks for the signed-in user)
-POST   /api/tasks                   PATCH  /api/tasks/:id         DELETE /api/tasks/:id
-
-GET    /api/dashboard
-GET    /api/reports/overview        GET    /api/reports/team      (?from&to)
-GET    /api/settings                PATCH  /api/settings          (manager)
-```
-
-Lead CSV files use the headers `name,email,phone,organization,source,stage,notes`. The `name` column is required; blank source/stage values use the normal defaults. Duplicate email addresses are skipped within the signed-in user's accessible lead scope. Agent imports are assigned to that agent; manager imports remain unassigned. The Leads page export includes all records matching the current search and stage/source filters.
-
+- Authentication: login, invitation-based signup, one-time bootstrap, current user, logout, logout-all, password change, account deactivation
+- Organizations: list/create workspaces, switch current workspace, update profile/status, list members, invite/resend/revoke/accept/reject invitations, update roles, and remove members
+- CRM: leads, contacts, deals, pipelines, tasks, dashboard, reports, and workspace settings
 ## Project structure
 
 ```
 crm-system/
-├── backend/
-│   ├── server.js
-│   └── src/
-│       ├── config/        db connection, shared constants (roles, stages, sources)
-│       ├── models/        User, Lead, Contact, Task, Activity
-│       ├── middleware/    auth (JWT + roles), error handling
-│       ├── controllers/   auth, user, lead, contact, task, dashboard, report
-│       ├── routes/
-│       ├── utils/         helpers (validation, record-level access, pagination)
-│       └── seed.js        demo data
-└── frontend/
-    └── src/
-        ├── pages/         Login, Dashboard, Leads, LeadDetail, Contacts, Pipeline, Tasks, Reports, Users
-        ├── components/    Layout, shared UI
-        ├── AuthContext.jsx
-        └── api.js         axios instance, constants, formatters
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ backend/
+Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ server.js
+Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ src/
+Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ config/        db connection, shared constants (roles, stages, sources)
+Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ models/        User, Lead, Contact, Task, Activity
+Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ middleware/    auth (JWT + roles), error handling
+Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ controllers/   auth, user, lead, contact, task, dashboard, report
+Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ routes/
+Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ utils/         helpers (validation, record-level access, pagination)
+Ã¢â€â€š       Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ seed.js        demo data
+Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ frontend/
+    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ src/
+        Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ pages/         Login, Dashboard, Leads, LeadDetail, Contacts, Pipeline, Tasks, Reports, Users
+        Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ components/    Layout, shared UI
+        Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ AuthContext.jsx
+        Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ api.js         axios instance, constants, formatters
 ```
 
 ## Testing checklist (from the synopsis, Chapter 14)
@@ -153,11 +109,12 @@ Run these manually with the seeded accounts, or with Postman, and record the obs
 - **Plain CSS** is used instead of Tailwind/SCSS to keep the setup to `npm install` and `npm run dev`.
 - **Nodemailer and Socket.IO** are not included. The synopsis lists them as optional, so they are left as future enhancements.
 - A **Lost** stage is included alongside the four stages in the synopsis (the synopsis allows this in section 7.3).
-- The **conversion rate** on the dashboard is Converted ÷ (Converted + Lost), shown as "—" until at least one lead has a final outcome.
+- The **conversion rate** on the dashboard is Converted ÃƒÂ· (Converted + Lost), shown as "Ã¢â‚¬â€" until at least one lead has a final outcome.
 
 ## Before deploying
 
-- Set a long random `JWT_SECRET` and never commit `.env`.
-- Serve over HTTPS and restrict `CLIENT_ORIGIN` to your real frontend URL.
-- Use a secured MongoDB instance with backups.
-- Remove the demo seed accounts.
+- Review [DEPLOYMENT.md](DEPLOYMENT.md) for bootstrap, backup, rollback, and production limits.
+- Serve over HTTPS and restrict CLIENT_ORIGIN to the exact frontend origin.
+- Keep ALLOW_LEGACY_BEARER disabled in production.
+- SQLite sessions persist for one backend instance; configure shared PostgreSQL/session infrastructure before horizontal scaling.
+- Password reset/email-verification delivery and an email provider are not implemented yet.

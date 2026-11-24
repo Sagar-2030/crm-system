@@ -12,6 +12,10 @@ import Tasks from './pages/Tasks.jsx';
 import Users from './pages/Users.jsx';
 import Settings from './pages/Settings.jsx';
 import ContactDetail from './pages/ContactDetail.jsx';
+import Deals from './pages/Deals.jsx';
+import DealPipeline from './pages/DealPipeline.jsx';
+import DealDetail from './pages/DealDetail.jsx';
+import Automation from './pages/Automation.jsx';
 
 const Reports = lazy(() => import('./pages/Reports.jsx'));
 
@@ -40,9 +44,13 @@ export default function App() {
         <Route path="leads/:id" element={<LeadDetail />} />
         <Route path="contacts" element={<Contacts />} />
         <Route path="contacts/:id" element={<ContactDetail />} />
-        <Route path="pipeline" element={<Pipeline />} />
+        <Route path="pipeline" element={<DealPipeline />} />
+        <Route path="lead-pipeline" element={<Pipeline />} />
+        <Route path="deals" element={<Deals />} />
+        <Route path="deals/:id" element={<DealDetail />} />
         <Route path="tasks" element={<Tasks />} />
         <Route path="settings" element={<Settings />} />
+        <Route path="automation" element={<Protected managerOnly><Automation /></Protected>} />
         <Route
           path="reports"
           element={
@@ -64,3 +72,4 @@ export default function App() {
     </Routes>
   );
 }
+
