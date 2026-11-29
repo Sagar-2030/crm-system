@@ -3,6 +3,8 @@ const { protect } = require('../middleware/auth');
 const c = require('../controllers/authController');
 
 router.post('/login', c.login);
+router.post('/forgot-password', c.requestPasswordReset);
+router.post('/reset-password', c.resetPassword);
 router.post('/signup', c.signup);
 router.post('/bootstrap', c.bootstrap);
 router.get('/me', protect, c.me);

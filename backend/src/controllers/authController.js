@@ -1,4 +1,4 @@
-const { randomBytes, timingSafeEqual } = require('crypto');
+const { randomBytes, randomUUID, timingSafeEqual } = require('crypto');
 const User = require('../models/User');
 const Organization = require('../models/Organization');
 const OrganizationMembership = require('../models/OrganizationMembership');
@@ -9,8 +9,11 @@ const { createSession, clearSessionCookies, hash } = require('../utils/authSessi
 const { recordAudit } = require('../utils/audit');
 const { ensureDefaultPipeline } = require('../utils/organizationSetup');
 const { isValidEmail } = require('../utils/helpers');
+const { assertPasswordResetEmailConfigured, sendPasswordResetEmail } = require('../services/email');
 
 const legacyRole = (role) => ({ owner: 'superadmin', admin: 'manager', sales_manager: 'manager', sales_rep: 'agent', viewer: 'agent' }[role] || 'agent');
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const PASSWORD_RESET_REQUEST_MESSAGE = 'If an active account uses that email, a password reset link will be sent. If you do not receive it, check your email address and ask an administrator to verify SMTP settings.';
 const safeUser = (user, role) => ({
   _id: user._id,
   id: user._id,
@@ -69,6 +72,59 @@ exports.login = asyncHandler(async (req, res) => {
   const session = await establishSession(user, null, res);
   await recordAudit({ ...req, organization: session.activeOrganization }, 'auth.login', 'user', user._id);
   res.json(session);
+});
+
+exports.requestPasswordReset = asyncHandler(async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (!isValidEmail(email)) throw new ApiError(400, 'Enter a valid email address');
+
+  assertPasswordResetEmailConfigured();
+  const user = await User.findOne({ email });
+  if (user?.isActive) {
+    const rawToken = randomBytes(32).toString('base64url');
+    const tokenHash = hash(rawToken);
+    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS).toISOString();
+    const db = await connectDB();
+    await db.transaction(async () => {
+      await db.query('UPDATE password_reset_tokens SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL', [user._id]);
+      await db.query('INSERT INTO password_reset_tokens (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)', [randomUUID(), user._id, tokenHash, expiresAt]);
+    });
+
+    const delivery = await sendPasswordResetEmail({ email: user.email, token: rawToken });
+    if (!delivery) {
+      await db.query('UPDATE password_reset_tokens SET used_at=NOW() WHERE token_hash=$1 AND used_at IS NULL', [tokenHash]);
+    } else {
+      await recordAudit(req, 'auth.password_reset_requested', 'user', user._id);
+    }
+  }
+  res.status(202).json({ message: PASSWORD_RESET_REQUEST_MESSAGE });
+});
+
+exports.resetPassword = asyncHandler(async (req, res) => {
+  const { token, password } = req.body || {};
+  if (typeof token !== 'string' || token.length < 32 || token.length > 200) throw new ApiError(400, 'Password reset link is invalid or expired');
+  if (!passwordIsValid(password)) throw new ApiError(400, 'Password must be between 10 and 128 characters');
+
+  const db = await connectDB();
+  let user;
+  await db.transaction(async () => {
+    const result = await db.query('SELECT id,user_id FROM password_reset_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at > NOW()', [hash(token)]);
+    const reset = result.rows[0];
+    if (!reset) throw new ApiError(400, 'Password reset link is invalid or expired');
+    user = await User.findById(reset.user_id).select('+password +tokenVersion');
+    if (!user?.isActive) throw new ApiError(400, 'Password reset link is invalid or expired');
+    const claimed = await db.query('UPDATE password_reset_tokens SET used_at=NOW() WHERE id=$1 AND used_at IS NULL AND expires_at > NOW()', [reset.id]);
+    if (!claimed.rowCount) throw new ApiError(400, 'Password reset link is invalid or expired');
+
+    user.password = password;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    await user.save();
+    await db.query('UPDATE password_reset_tokens SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL', [user._id]);
+    await db.query("UPDATE auth_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL", [user._id]);
+  });
+  clearSessionCookies(res);
+  await recordAudit(req, 'auth.password_reset_completed', 'user', user._id);
+  res.json({ message: 'Password updated. Sign in with your new password.' });
 });
 
 exports.signup = asyncHandler(async (req, res) => {

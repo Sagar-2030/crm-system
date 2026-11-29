@@ -28,6 +28,16 @@ export function AuthProvider({ children }) {
     acceptSession(res.data);
   }, [acceptSession]);
 
+  const requestPasswordReset = useCallback(async (email) => {
+    const res = await api.post('/auth/forgot-password', { email });
+    return res.data;
+  }, []);
+
+  const resetPassword = useCallback(async (token, password) => {
+    const res = await api.post('/auth/reset-password', { token, password });
+    return res.data;
+  }, []);
+
   const signup = useCallback(async (name, email, password, invitationToken) => {
     const res = await api.post('/auth/signup', { name, email, password, invitationToken });
     acceptSession(res.data);
@@ -65,7 +75,7 @@ export function AuthProvider({ children }) {
 
   return <AuthContext.Provider value={{
     user, loading, organizations, activeOrganization, organizationRole, canManageWorkspace, canWrite,
-    login, signup, bootstrap, switchOrganization, refreshOrganizations, logout, updateUser, isManager,
+    login, requestPasswordReset, resetPassword, signup, bootstrap, switchOrganization, refreshOrganizations, logout, updateUser, isManager,
   }}>{children}</AuthContext.Provider>;
 }
 

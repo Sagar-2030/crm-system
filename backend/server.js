@@ -51,6 +51,14 @@ app.use(
   rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false })
 );
 app.use(
+  '/api/auth/forgot-password',
+  rateLimit({ windowMs: 15 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false })
+);
+app.use(
+  '/api/auth/reset-password',
+  rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false })
+);
+app.use(
   '/api/auth/signup',
   rateLimit({ windowMs: 60 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false })
 );

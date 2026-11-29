@@ -6,7 +6,7 @@ A full-stack CRM built with React, Express, SQLite, bcrypt password hashing, and
 
 The app supports isolated organizations, organization memberships, invitations, workspace switching, and server-enforced owner/admin/sales roles. Browser authentication uses HttpOnly cookies and CSRF protection. SQLite stores tenant IDs on CRM records and persists sessions for a single backend instance.
 
-The repository is not ready for multi-instance production deployment. Password reset and email verification delivery are also not implemented; see DEPLOYMENT.md for the verified scope and limitations.
+The repository is not ready for multi-instance production deployment. Password reset uses configured SMTP; email verification delivery is not implemented. See DEPLOYMENT.md for the verified scope and limitations.
 
 ## Features
 
@@ -41,7 +41,7 @@ Optional demo data may be seeded only into an empty database. The seed command r
 
 To test invitations locally, you do not need to configure email: invite a member from **User management**, then copy the link shown and send it to them yourself. The link opens account creation with the invitation token already filled in.
 
-To send invitations automatically, configure Gmail SMTP in `backend/.env`: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER` (your sending Gmail address), `SMTP_PASSWORD` (a Google App Password), and `SMTP_FROM` (the same Gmail address). Keep `CLIENT_ORIGIN=http://localhost:5173` for local testing and restart the backend. Google App Passwords require 2-Step Verification. Never commit your `.env` or App Password.
+To send invitations and password reset links automatically, configure Gmail SMTP in `backend/.env`: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER` (your sending Gmail address), `SMTP_PASSWORD` (a Google App Password), and `SMTP_FROM` (the same Gmail address). Keep `CLIENT_ORIGIN=http://localhost:5173` for local testing and restart the backend. Google App Passwords require 2-Step Verification. Never commit your `.env` or App Password. Password reset links expire after one hour and can only be used once.
 
 The demo seed admin can sign in as `admin@gmail.com` or with username `admin`; the password is the value of `SEED_ADMIN_PASSWORD`. Existing seeded admin records are updated to the Gmail address on startup if it is not already used by another account. The Vite development server proxies /api to http://localhost:5000. SQLite is stored in backend/data/crm.sqlite by default. See DEPLOYMENT.md for backup, migration, rollback, and production constraints.
 
@@ -63,7 +63,7 @@ These roles apply within a workspace. There is no platform-wide Super Admin cons
 
 Browser sign-in uses HttpOnly cookies. Unsafe cookie-authenticated requests require the X-CSRF-Token header. Legacy bearer authentication is disabled by default and must remain disabled in production.
 
-- Authentication: login, invitation-based signup, one-time bootstrap, current user, logout, logout-all, password change, account deactivation
+- Authentication: login, email-based password reset, invitation-based signup, one-time bootstrap, current user, logout, logout-all, password change, account deactivation
 - Organizations: list/create workspaces, switch current workspace, update profile/status, list members, invite/resend/revoke/accept/reject invitations, update roles, and remove members
 - CRM: leads, contacts, deals, pipelines, tasks, dashboard, reports, and workspace settings
 ## Project structure
@@ -117,4 +117,4 @@ Run these manually with the seeded accounts, or with Postman, and record the obs
 - Serve over HTTPS and restrict CLIENT_ORIGIN to the exact frontend origin.
 - Keep ALLOW_LEGACY_BEARER disabled in production.
 - SQLite sessions persist for one backend instance; configure shared PostgreSQL/session infrastructure before horizontal scaling.
-- Password reset/email-verification delivery and an email provider are not implemented yet.
+- Password reset email requires configured SMTP; email-verification delivery is not implemented yet.

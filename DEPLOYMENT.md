@@ -45,16 +45,16 @@ Configure these values through the deployment environment, never commit secrets:
 | `PORT` | API listener port; defaults to `5000`. |
 | `SQLITE_DB_PATH` | Persistent database path on durable storage. |
 | `CLIENT_ORIGIN` | Comma-separated exact browser origins allowed by CORS. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | SMTP server settings for invitation email delivery. |
-| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP credentials and the sender address used for invitations. Store credentials in deployment secrets. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | SMTP server settings for invitation and password reset email delivery. |
+| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP credentials and the sender address used for invitations and password reset links. Store credentials in deployment secrets. |
 | `BOOTSTRAP_SECRET` | Random one-time setup secret; remove after bootstrap. |
 | `ALLOW_LEGACY_BEARER` | Keep `false`; compatibility mode is prohibited in production. |
 
 Serve the frontend and API over HTTPS on the same site. Configure the reverse proxy to preserve the exact public `Host` and `Origin`, forward HTTPS correctly, limit request sizes, and route `/api` to Express. The app sets HttpOnly, Secure, SameSite=Lax cookies and checks a CSRF header for cookie-authenticated writes. The browser never receives a session bearer token.
 
-For Gmail SMTP, set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, and use the sending Gmail address for `SMTP_USER` and `SMTP_FROM`. Set `SMTP_PASSWORD` to a Google App Password (not the Gmail account password); Google requires 2-Step Verification to create one. Set `CLIENT_ORIGIN` to the public frontend URL so invitation links open the deployed app. Restart the backend after setting these values. In local development, the same settings can be placed in `backend/.env`; never commit SMTP credentials.
+For Gmail SMTP, set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, and use the sending Gmail address for `SMTP_USER` and `SMTP_FROM`. Set `SMTP_PASSWORD` to a Google App Password (not the Gmail account password); Google requires 2-Step Verification to create one. Set `CLIENT_ORIGIN` to the public frontend URL so invitation and password reset links open the deployed app. Restart the backend after setting these values. In local development, the same settings can be placed in `backend/.env`; never commit SMTP credentials.
 
-`GET /api/health` is the basic health check. Express uses Helmet, exact-origin credentialed CORS, bounded JSON bodies, correlation IDs, and rate limits for login, signup, bootstrap, and invitations. On `SIGINT` or `SIGTERM`, it stops accepting requests and closes the HTTP server.
+`GET /api/health` is the basic health check. Express uses Helmet, exact-origin credentialed CORS, bounded JSON bodies, correlation IDs, and rate limits for login, password reset, signup, bootstrap, and invitations. On `SIGINT` or `SIGTERM`, it stops accepting requests and closes the HTTP server.
 
 ## Database migration, backup, and rollback
 
@@ -69,6 +69,6 @@ No PostgreSQL migration has been performed. Before production multi-user deploym
 - `sql.js` loads SQLite into process memory and writes the database file; multiple backend instances must not share this setup.
 - Database-backed sessions persist across restarts of one instance, but there is no safe shared session service for horizontally scaled instances.
 - Invitations and resends are emailed through configured SMTP; when SMTP is not configured, the owner/admin interface provides a link to share manually.
-- Password reset and email-verification delivery are not implemented. Accounts stay marked unverified until a mail workflow is added.
+- Password reset requests use one-time, hashed tokens that expire after one hour, revoke existing sessions on completion, and require SMTP. Email-verification delivery is not implemented; accounts stay marked unverified.
 - There is no platform-wide Super Admin console. The legacy Super Admin is migrated to an organization owner; workspace RBAC is enforced server-side.
 - No browser automation or lint script is configured. Run the backend test suite and production frontend build before deployment.

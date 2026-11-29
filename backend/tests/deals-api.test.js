@@ -129,7 +129,7 @@ test('Phase 5 API migration preserves CRM data and supports secure deal workflow
       connection.query('SELECT version, name FROM schema_migrations ORDER BY version'),
     ]);
     assert.ok(taskColumns.rows.some((column) => column.name === 'deal'));
-    assert.deepEqual(migrations.rows.map((row) => row.version), [1, 2, 3, 4, 5, 7]);
+    assert.deepEqual(migrations.rows.map((row) => row.version), [1, 2, 3, 4, 5, 7, 8]);
     const backupName = fs.readdirSync(tempRoot).find((name) => name.startsWith('legacy-crm.sqlite.pre-phase8-') && name.endsWith('.bak'));
     assert.ok(backupName, 'the pre-migration SQLite file is backed up before schema changes');
     const SQL = await initSqlJs();

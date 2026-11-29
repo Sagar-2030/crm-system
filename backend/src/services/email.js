@@ -46,6 +46,32 @@ function buildInvitationMessage({ email, organizationName, token }) {
   };
 }
 
+function buildPasswordResetUrl(token) {
+  return new URL(`/login?reset=${encodeURIComponent(token)}`, getClientOrigin()).toString();
+}
+
+function assertPasswordResetEmailConfigured() {
+  const config = getSmtpConfig();
+  if (!config) throw configurationError('Password reset email is unavailable until SMTP is configured.');
+  getClientOrigin();
+  if (!config.test && !process.env.SMTP_FROM?.trim()) {
+    throw configurationError('SMTP_FROM is required to send password reset email.');
+  }
+}
+
+function buildPasswordResetMessage({ email, token }) {
+  const resetUrl = buildPasswordResetUrl(token);
+  const from = process.env.SMTP_FROM || (process.env.NODE_ENV === 'test' ? 'Northstar CRM <no-reply@localhost>' : '');
+  if (!from) throw configurationError('SMTP_FROM is required to send password reset email.');
+  return {
+    from,
+    to: email,
+    subject: 'Reset your Northstar CRM password',
+    text: `Use this link to reset your Northstar CRM password: ${resetUrl}\n\nThis link expires in one hour and can only be used once. If you did not request a reset, you can ignore this email.`,
+    html: `<p>Use the link below to reset your Northstar CRM password.</p><p><a href="${escapeHtml(resetUrl)}">Reset password</a></p><p>This link expires in one hour and can only be used once. If you did not request a reset, you can ignore this email.</p>`,
+  };
+}
+
 function getSmtpConfig() {
   if (process.env.NODE_ENV === 'test') {
     return { test: true };
@@ -92,4 +118,24 @@ async function sendInvitationEmail(invitation) {
   }
 }
 
-module.exports = { sendInvitationEmail, buildInvitationMessage, buildInvitationUrl };
+async function sendPasswordResetEmail(reset) {
+  const config = getSmtpConfig();
+  if (!config) throw configurationError('Password reset email is unavailable until SMTP is configured.');
+  const message = buildPasswordResetMessage(reset);
+  try {
+    return await createTransport(config).sendMail(message);
+  } catch (error) {
+    console.error('Password reset email delivery failed', { code: error.code || error.name });
+    return null;
+  }
+}
+
+module.exports = {
+  sendInvitationEmail,
+  buildInvitationMessage,
+  buildInvitationUrl,
+  assertPasswordResetEmailConfigured,
+  sendPasswordResetEmail,
+  buildPasswordResetMessage,
+  buildPasswordResetUrl,
+};

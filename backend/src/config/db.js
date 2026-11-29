@@ -260,6 +260,16 @@ async function applyMigrations(store) {
       }
       await store.query('INSERT OR IGNORE INTO schema_migrations (version,name) VALUES (7,$1)', ['default_admin_gmail_address']);
     }
+      await store.query(`CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      )`);
+      await store.query('CREATE INDEX IF NOT EXISTS password_reset_tokens_user_idx ON password_reset_tokens(user_id,used_at,expires_at)');
+      await store.query('INSERT OR IGNORE INTO schema_migrations (version,name) VALUES (8,$1)', ['password_reset_tokens']);
   });
 }
 
