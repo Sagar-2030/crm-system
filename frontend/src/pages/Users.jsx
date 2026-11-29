@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Copy, MailPlus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import api, { errMsg, ROLE_LABELS } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
+import { buildShareableInvitationUrl } from '../invitationLink.js';
 import { Alert, Field } from '../components/ui.jsx';
 
 const INVITABLE_ROLES = ['sales_manager', 'sales_rep', 'viewer'];
@@ -36,7 +37,7 @@ export default function Users() {
     setError(''); setMessage(''); setInviteResult(null); setBusy(true);
     try {
       const { data } = await api.post('/organizations/invitations', { email, role });
-      setInviteResult(data);
+      setInviteResult({ ...data, invitationUrl: buildShareableInvitationUrl(data.token, window.location.origin) });
       setMessage(data.emailSent ? `Invitation email sent to ${email}.` : `Email isn't configured. Copy the invitation link and send it to ${email}.`);
       setEmail('');
       await load();
@@ -70,7 +71,7 @@ export default function Users() {
         ? await api.post(`/organizations/invitations/${invitation.id}/resend`)
         : await api.post(`/organizations/invitations/${invitation.id}/revoke`);
       if (action === 'resend') {
-        setInviteResult(data);
+        setInviteResult({ ...data, invitationUrl: buildShareableInvitationUrl(data.token, window.location.origin) });
         setMessage(data.emailSent ? `Invitation email sent again to ${invitation.email}.` : `Email isn't configured. Copy the new invitation link and send it to ${invitation.email}.`);
       }
       else setMessage('Invitation revoked.');
@@ -96,7 +97,7 @@ export default function Users() {
 
     {canManageWorkspace && <section className="card settings-workspace">
       <h3><MailPlus size={18} /> Invite a member</h3>
-      <p className="muted small">Invitations are emailed when email is configured. Otherwise, copy the link and send it yourself. Invitations expire in seven days.</p>
+      <p className="muted small">Invitations are emailed when email is configured. Otherwise, copy the link and send it yourself. Copied links use this browser&apos;s address; for another device, open the CRM using a network-accessible address first. Invitations expire in seven days.</p>
       <form onSubmit={invite} className="form-grid member-invite-form">
         <Field label="Email address"><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></Field>
         <Field label="Organization role"><select value={role} onChange={(event) => setRole(event.target.value)}><option value="sales_rep">{ROLE_LABELS.sales_rep}</option><option value="sales_manager">{ROLE_LABELS.sales_manager}</option><option value="viewer">{ROLE_LABELS.viewer}</option>{organizationRole === 'owner' && <option value="admin">{ROLE_LABELS.admin}</option>}</select></Field>
