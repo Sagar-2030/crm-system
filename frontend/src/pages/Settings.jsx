@@ -49,6 +49,8 @@ function passwordStrength(value) {
 export default function Settings() {
   const { user, updateUser, canManageWorkspace, organizationRole, logout } = useAuth();
   const [profileName, setProfileName] = useState(user?.name || '');
+  const [profileEmail, setProfileEmail] = useState(user?.email || '');
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState('');
   const [password, setPassword] = useState({ currentPassword: '', newPassword: '' });
   const [confirmPassword, setConfirmPassword] = useState('');
   const [visiblePasswords, setVisiblePasswords] = useState({ current: false, next: false, confirm: false });
@@ -63,7 +65,20 @@ export default function Settings() {
 
   const saveProfile = async (event) => {
     event.preventDefault(); setError(''); setMessage(''); setSaving(true);
-    try { const { data } = await api.patch('/auth/profile', { name: profileName }); updateUser(data.user); setMessage('Profile saved.'); }
+    const emailChanged = profileEmail.trim().toLowerCase() !== (user?.email || '').trim().toLowerCase();
+    const profile = { name: profileName };
+    if (emailChanged) {
+      profile.email = profileEmail;
+      profile.currentPassword = emailCurrentPassword;
+    }
+    try {
+      const { data } = await api.patch('/auth/profile', profile);
+      updateUser(data.user);
+      setProfileName(data.user.name);
+      setProfileEmail(data.user.email);
+      setEmailCurrentPassword('');
+      setMessage(emailChanged ? 'Email updated. Use the new address to sign in.' : 'Profile saved.');
+    }
     catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
   };
 
@@ -111,7 +126,7 @@ export default function Settings() {
 
   return <div className="settings-page"><div className="page-head"><div><h2>Settings</h2><p className="muted small">Manage your profile, workspace, and secure access.</p></div></div><Alert>{error}</Alert><Alert kind="ok">{message}</Alert>
     <div className="grid-2 settings-grid">
-      <section className="card"><h3>Your profile</h3><p className="muted small">Your name appears in activity and assignment lists.</p><form onSubmit={saveProfile} className="form-grid"><Field label="Display name"><input value={profileName} onChange={(e) => setProfileName(e.target.value)} required maxLength={100} /></Field><Field label="Email"><input value={user?.email || ''} readOnly /></Field><button className="btn primary" disabled={saving}>Save profile</button></form></section>
+      <section className="card"><h3>Your profile</h3><p className="muted small">Your name appears in activity and assignment lists.</p><form onSubmit={saveProfile} className="form-grid"><Field label="Display name"><input value={profileName} onChange={(e) => setProfileName(e.target.value)} required maxLength={100} /></Field><Field label="Email"><input type="email" value={profileEmail} onChange={(e) => setProfileEmail(e.target.value)} autoComplete="email" maxLength={254} required /></Field>{profileEmail.trim().toLowerCase() !== (user?.email || '').trim().toLowerCase() && <Field label="Current password to confirm email change"><input type="password" value={emailCurrentPassword} onChange={(e) => setEmailCurrentPassword(e.target.value)} autoComplete="current-password" maxLength={72} required /></Field>}<button className="btn primary" disabled={saving}>Save profile</button></form></section>
       <section className="card"><h3>Password & security</h3><p className="muted small">Use at least 10 characters, up to 72 bytes. A longer password with a mix of character types is harder to guess.</p><form onSubmit={changePassword} className="form-grid password-change-form">
         <PasswordField id="current-password" label="Current password" value={password.currentPassword} onChange={(e) => updatePassword('currentPassword', e.target.value)} visible={visiblePasswords.current} onToggle={() => setVisiblePasswords((state) => ({ ...state, current: !state.current }))} autoComplete="current-password" />
         <PasswordField id="new-password" label="New password" value={password.newPassword} onChange={(e) => updatePassword('newPassword', e.target.value)} visible={visiblePasswords.next} onToggle={() => setVisiblePasswords((state) => ({ ...state, next: !state.next }))} autoComplete="new-password" minLength={10} describedBy="new-password-guidance" />

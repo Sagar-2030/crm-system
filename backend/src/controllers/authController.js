@@ -8,6 +8,7 @@ const { connectDB } = require('../config/db');
 const { createSession, clearSessionCookies, hash } = require('../utils/authSession');
 const { recordAudit } = require('../utils/audit');
 const { ensureDefaultPipeline } = require('../utils/organizationSetup');
+const { isValidEmail } = require('../utils/helpers');
 
 const legacyRole = (role) => ({ owner: 'superadmin', admin: 'manager', sales_manager: 'manager', sales_rep: 'agent', viewer: 'agent' }[role] || 'agent');
 const safeUser = (user, role) => ({
@@ -150,10 +151,22 @@ exports.logoutAll = asyncHandler(async (req, res) => {
 
 exports.updateProfile = asyncHandler(async (req, res) => {
   const name = req.body?.name;
+  const requestedEmail = req.body?.email;
+  const normalizedEmail = typeof requestedEmail === 'string' ? requestedEmail.trim().toLowerCase() : undefined;
   const profilePicture = req.body?.profilePicture;
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) throw new ApiError(400, 'Name is required and must be under 100 characters');
+  if (requestedEmail !== undefined && !isValidEmail(normalizedEmail)) throw new ApiError(400, 'Enter a valid email address');
   if (profilePicture !== undefined && profilePicture !== null && (typeof profilePicture !== 'string' || profilePicture.length > 1000 || !/^https:\/\//i.test(profilePicture))) throw new ApiError(400, 'Profile picture must be an HTTPS URL');
   const user = await User.findById(req.user._id);
+  if (!user) throw new ApiError(404, 'User not found');
+  const emailChanged = normalizedEmail !== undefined && normalizedEmail !== user.email;
+  if (emailChanged) {
+    if (typeof req.body?.currentPassword !== 'string' || !(await user.comparePassword(req.body.currentPassword))) throw new ApiError(401, 'Current password is incorrect');
+    const existing = await User.findOne({ email: normalizedEmail });
+    if (existing && String(existing._id) !== String(user._id)) throw new ApiError(409, 'An account with this email already exists');
+    user.email = normalizedEmail;
+    user.emailVerified = false;
+  }
   user.name = name.trim();
   if (profilePicture !== undefined) user.profilePicture = profilePicture || null;
   await user.save();
